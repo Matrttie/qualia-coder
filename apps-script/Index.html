@@ -353,6 +353,7 @@ table.matrix tr.total td{font-weight:500;background:none;border-top:1px solid va
           <div class="scope" id="cbScope" role="group" aria-label="Whose codes to show" hidden>
             <button type="button" data-scope="all" aria-pressed="true" title="Show everyone's codes and codings">All</button>
             <button type="button" data-scope="mine" aria-pressed="false" title="Show only the codes and codings you made">Mine</button>
+            <button type="button" data-scope="shared" aria-pressed="false" title="Show only the team's shared codebook">Shared</button>
             <select id="cbPerson" aria-label="Show one person's codes" title="Show only one person's codes and codings"></select>
           </div>
           <span class="count" id="codeCount">0</span></div>
@@ -402,7 +403,7 @@ const SHARED=IN_GAS||!!API_URL;
 const $=id=>document.getElementById(id);
 
 let state=emptyProject();
-let ui={view:"code",currentDoc:null,codeFilter:null,codeIdx:-1,search:"",memoId:null,coder:"all",mine:lsGet(KEY+"_mine")==="1",dragging:false,renderAfterDrag:false,modalLocked:false};
+let ui={view:"code",currentDoc:null,codeFilter:null,codeIdx:-1,search:"",memoId:null,coder:"all",mine:lsGet(KEY+"_mine")==="1",shared:lsGet(KEY+"_shared")==="1",dragging:false,renderAfterDrag:false,modalLocked:false};
 let mode="connecting";   // connecting | shared | local
 let status="connecting"; // connecting | live | offline | locked | local
 const readOnly=false;
@@ -421,14 +422,21 @@ function myBy(){return mode==="shared"?me.id:null}
 function qText(q){const d=docById(q.docId);return d&&d.content&&q.end<=d.content.length?d.content.slice(q.start,q.end):(q.text||"")}
 // "Mine only" lens: hides teammates' codings and codes so you can code without being influenced (shared projects only)
 function mineOnly(){return mode==="shared"&&ui.mine&&!!me.id}
+/* the team's shared (agreed) codebook: codes whose Codebook is "Shared" (or 共同碼本 / Team) */
+const SHARED_BOOK="Shared";
+function isSharedBook(b){return /^(shared|shared codebook|team|共同碼本|共同码本)$/i.test(String(b||"").trim())}
+function sharedOnly(){return mode==="shared"&&ui.shared&&!ui.mine}
+function sharedCodeIds(){return new Set(state.codes.filter(c=>isSharedBook(c.book)).map(c=>c.id))}
 function setMineOnly(on){ui.mine=!!on;lsSet(KEY+"_mine",ui.mine?"1":"0");renderAll();}
 // codes a person created or applied
 function codeIdsOf(u){const s=new Set(state.codes.filter(c=>c.by&&c.by===u).map(c=>c.id));state.quotations.forEach(q=>{if(q.by===u)q.codeIds.forEach(id=>s.add(id));});return s}
 function myCodeIds(){return codeIdsOf(me.id)}
 // whose codes the codebook lists: the Mine lens, else the person picked in the codebook or the viewer's Coder menu
 function scopePerson(){return mineOnly()?me.id:(mode==="shared"&&ui.coder!=="all"?ui.coder:null)}
-function visibleCodes(){const u=scopePerson();if(!u)return state.codes;const ids=codeIdsOf(u);return state.codes.filter(c=>ids.has(c.id))}
-function visibleQuotes(){if(mineOnly())return state.quotations.filter(q=>q.by===me.id);return ui.coder==="all"?state.quotations:state.quotations.filter(q=>q.by===ui.coder)}
+function visibleCodes(){if(sharedOnly()){const ids=sharedCodeIds();return state.codes.filter(c=>ids.has(c.id));}const u=scopePerson();if(!u)return state.codes;const ids=codeIdsOf(u);return state.codes.filter(c=>ids.has(c.id))}
+function visibleQuotes(){if(mineOnly())return state.quotations.filter(q=>q.by===me.id);
+  if(sharedOnly()){const ids=sharedCodeIds();return state.quotations.filter(q=>q.codeIds.some(id=>ids.has(id)));}
+  return ui.coder==="all"?state.quotations:state.quotations.filter(q=>q.by===ui.coder)}
 function quotesOfDoc(id){return visibleQuotes().filter(q=>q.docId===id)}
 function canModifyQ(q){return mode!=="shared"||!q.by||q.by===me.id}
 function canDeleteQ(q){return canModifyQ(q)}
@@ -777,7 +785,7 @@ function handleSelection(){
 function pendingQuote(){return pendingSel&&pendingSel.qid?state.quotations.find(q=>q.id===pendingSel.qid):null}
 function openCodePopup(){
   const pop=$("codePopup");
-  const mine=mineOnly()?myCodeIds():null;
+  const mine=mineOnly()?myCodeIds():sharedOnly()?sharedCodeIds():null;
   const applied=()=>(pendingQuote()||{codeIds:[]}).codeIds;
   const pool=mine?state.codes.filter(c=>applied().includes(c.id)||mine.has(c.id)):state.codes;
   pop.innerHTML=`<div class="ph">Apply codes <button class="btn ghost sm" data-popclose style="margin-left:auto;padding:2px 8px">Done</button></div>
@@ -837,7 +845,7 @@ function codeTip(c){return [c.memo&&"Definition: "+c.memo,c.include&&"Include: "
 const natCmp=(a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true});
 function createCode(name,color,group,memo){
   const used=state.codes.map(c=>c.color);const col=color||PALETTE.find(p=>!used.includes(p))||PALETTE[state.codes.length%PALETTE.length];
-  const c={id:uid("c"),name,color:col,group:group||"",memo:memo||"",by:myBy(),at:Date.now()};put("codes",c);return c;
+  const c={id:uid("c"),name,color:col,group:group||"",memo:memo||"",book:sharedOnly()?SHARED_BOOK:"",by:myBy(),at:Date.now()};put("codes",c);return c;
 }
 /* codes I used most recently on this device, newest first (popup shows them on top) */
 function recentCodes(){try{const a=JSON.parse(lsGet(KEY+"_recent")||"[]");return Array.isArray(a)?a:[]}catch(e){return[]}}
@@ -872,7 +880,7 @@ function toggleCodeOnPending(codeId,forceOn){
 /* ================= codebook ================= */
 function renderScope(){
   const box=$("cbScope");box.hidden=mode!=="shared"||!me.id;if(box.hidden)return;
-  const u=scopePerson();const cur=mineOnly()?"mine":u&&u!==me.id?"person":u?"mine":"all";
+  const u=scopePerson();const cur=sharedOnly()?"shared":mineOnly()?"mine":u&&u!==me.id?"person":u?"mine":"all";
   box.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.getAttribute("data-scope")===cur)));
   const others=coderIds().filter(id=>id!==me.id).sort((a,b)=>rawName(a).localeCompare(rawName(b)));
   const sel=$("cbPerson");sel.hidden=!others.length;
@@ -880,7 +888,9 @@ function renderScope(){
   if(sel.innerHTML!==html)sel.innerHTML=html;sel.value=cur==="person"?u:"";sel.classList.toggle("on",cur==="person");
 }
 function setScope(scope,person){
-  if(scope==="mine"){if(!mineOnly())setMineOnly(true);toast("Showing only your codes and codings");return;}
+  ui.shared=scope==="shared";lsSet(KEY+"_shared",ui.shared?"1":"0");
+  if(scope==="shared"){ui.mine=false;lsSet(KEY+"_mine","0");ui.coder="all";ui.codeFilter=null;renderAll();toast("Showing the shared codebook");return;}
+  if(scope==="mine"){if(!mineOnly())setMineOnly(true);else renderAll();toast("Showing only your codes and codings");return;}
   ui.mine=false;lsSet(KEY+"_mine","0");ui.coder=scope==="person"&&person?person:"all";renderAll();
   toast(scope==="person"?"Showing only "+rawName(person)+"'s codes and codings":"Showing everyone's codes and codings");
 }
@@ -894,8 +904,9 @@ function renderCodes(){
   if(ui.search){const s=ui.search.toLowerCase();codes=codes.filter(c=>codeMatches(c,s));}
   const hidden=state.codes.length-pool.length;
   const sp=scopePerson();const who=sp===me.id?"your":esc(rawName(sp))+"'s";
-  const note=sp?`<div class="mine-note">Only ${who} codes and codings are shown${hidden?` (${hidden} other code${hidden>1?"s":""} hidden)`:""}. Switch to <b>All</b> to compare.</div>`:"";
-  if(!codes.length){el.innerHTML=note+`<div class="hollow" style="padding:22px 8px;font-size:12.5px">${pool.length?"No codes match.":sp?(sp===me.id?"You haven't":esc(rawName(sp))+" hasn't")+" made or applied any codes yet.":"No codes yet.<br>Select text to create one."}</div>`;return;}
+  const note=sharedOnly()?`<div class="mine-note">Only the shared codebook is shown${hidden?` (${hidden} personal code${hidden>1?"s":""} hidden)`:""}, with everyone's codings of it. Switch to <b>All</b> to see personal codebooks.</div>`
+    :sp?`<div class="mine-note">Only ${who} codes and codings are shown${hidden?` (${hidden} other code${hidden>1?"s":""} hidden)`:""}. Switch to <b>All</b> to compare.</div>`:"";
+  if(!codes.length){el.innerHTML=note+`<div class="hollow" style="padding:22px 8px;font-size:12.5px">${pool.length?"No codes match.":sharedOnly()?"The shared codebook is empty.<br>Use “Add to shared codebook” in a code's dialog, merge codes into a shared one, or import a codebook named “Shared”.":sp?(sp===me.id?"You haven't":esc(rawName(sp))+" hasn't")+" made or applied any codes yet.":"No codes yet.<br>Select text to create one."}</div>`;return;}
   el.innerHTML=note;
   const groups={};codes.forEach(c=>{(groups[c.group||""]=groups[c.group||""]||[]).push(c);});
   // groups keep the order they were created or imported in; ungrouped last
@@ -1067,7 +1078,7 @@ $("cbInput").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new Fil
   r.onload=()=>{let rows=[];try{rows=parseCodebook(String(r.result));}catch(err){rows=[];}importCodebookModal(rows,f.name);};
   r.readAsText(f);e.target.value="";};
 function editCodeModal(id){
-  const c=id?codeById(id):{name:"",color:PALETTE.find(p=>!state.codes.map(x=>x.color).includes(p))||PALETTE[0],group:"",memo:"",code:"",include:"",exclude:"",theme:"",source:"",book:""};
+  const c=id?codeById(id):{name:"",color:PALETTE.find(p=>!state.codes.map(x=>x.color).includes(p))||PALETTE[0],group:"",memo:"",code:"",include:"",exclude:"",theme:"",source:"",book:sharedOnly()?SHARED_BOOK:""};
   const isNew=!id;const uses=id?state.quotations.filter(q=>q.codeIds.includes(id)):[];
   const groups=[...new Set(state.codes.map(x=>x.group).filter(Boolean))];
   openModal(`<h2>${isNew?"New code":"Edit code"}</h2><p class="sub">${isNew?"Create a label to apply to text.":uses.length+" quotation(s) use this code."}${mode==="shared"?" The codebook is shared by everyone on this project.":""}</p>
@@ -1075,13 +1086,13 @@ function editCodeModal(id){
       <div class="field"><label for="c_name">Name</label><input type="text" id="c_name" maxlength="120" value="${esc(c.name)}" placeholder="Code name"></div></div>
     <div class="field"><label>Colour</label><div class="palette" id="c_pal">${PALETTE.map(p=>`<button class="p${p===c.color?" on":""}" data-c="${p}" style="background:${p}" aria-label="Colour ${p}"></button>`).join("")}</div></div>
     <div class="frow even"><div class="field"><label for="c_group">Group</label><input type="text" id="c_group" maxlength="80" value="${esc(c.group||"")}" placeholder="e.g. P｜接案路徑" list="grouplist"><datalist id="grouplist">${groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist></div>
-      <div class="field"><label for="c_book">Codebook</label><input type="text" id="c_book" maxlength="60" value="${esc(c.book||"")}" placeholder="${esc(isNew?(me.name||"Your name"):bookOf(c)||"")}" list="booklist"><datalist id="booklist">${allBooks().map(b=>`<option value="${esc(b)}">`).join("")}</datalist></div></div>
+      <div class="field"><label for="c_book">Codebook</label><input type="text" id="c_book" maxlength="60" value="${esc(c.book||"")}" placeholder="${esc(isNew?(me.name||"Your name"):bookOf(c)||"")}" list="booklist"><datalist id="booklist">${[...new Set([SHARED_BOOK,...allBooks()])].map(b=>`<option value="${esc(b)}">`).join("")}</datalist></div></div>
     <div class="field"><label for="c_memo">Definition</label><textarea id="c_memo" maxlength="5000" placeholder="What does this code mean?">${esc(c.memo||"")}</textarea></div>
     <div class="frow even"><div class="field"><label for="c_inc">Include when</label><textarea class="sm" id="c_inc" maxlength="3000">${esc(c.include||"")}</textarea></div>
       <div class="field"><label for="c_exc">Exclude / boundary</label><textarea class="sm" id="c_exc" maxlength="3000">${esc(c.exclude||"")}</textarea></div></div>
     <div class="frow even"><div class="field"><label for="c_theme">Theme</label><input type="text" id="c_theme" maxlength="80" value="${esc(c.theme||"")}" placeholder="e.g. T3"></div>
       <div class="field"><label for="c_src">Source</label><input type="text" id="c_src" maxlength="200" value="${esc(c.source||"")}" placeholder="e.g. v1 P3, R6"></div></div>
-    <div class="modal-actions">${isNew?"":'<button class="btn ghost" id="c_del" style="color:var(--danger)">Delete code</button><button class="btn ghost" id="c_merge" style="margin-right:auto">Merge into…</button>'}<button class="btn" data-close>Cancel</button><button class="btn primary" id="c_save">${isNew?"Create":"Save"}</button></div>`);
+    <div class="modal-actions">${isNew?"":'<button class="btn ghost" id="c_del" style="color:var(--danger)">Delete code</button><button class="btn ghost" id="c_merge">Merge into…</button>'+(isSharedBook(c.book)?"":'<button class="btn ghost" id="c_share" style="margin-right:auto">Copy to shared</button>')}<button class="btn" data-close>Cancel</button><button class="btn primary" id="c_save">${isNew?"Create":"Save"}</button></div>`);
   let chosen=c.color;
   document.querySelectorAll("#c_pal .p").forEach(p=>p.onclick=()=>{chosen=p.getAttribute("data-c");document.querySelectorAll("#c_pal .p").forEach(x=>x.classList.toggle("on",x===p));});
   $("c_save").onclick=()=>{const name=$("c_name").value.trim();if(!name){toast("Give the code a name");return;}
@@ -1089,6 +1100,8 @@ function editCodeModal(id){
       theme:$("c_theme").value.trim(),source:$("c_src").value.trim(),book:$("c_book").value.trim()};
     if(isNew)put("codes",{id:uid("c"),...f,by:myBy(),at:Date.now()});else put("codes",{...c,...f});closeModal();toast(isNew?"Code created":"Code saved");};
   const mB=$("c_merge");if(mB)mB.onclick=()=>mergeCodeModal(id);
+  const sB=$("c_share");if(sB){const ab=$("c_merge");ab.style.marginRight="";}else if(mB)mB.style.marginRight="auto";
+  if(sB)sB.onclick=()=>{closeModal();copyToShared(id);};
   const delB=$("c_del");
   if(delB)delB.onclick=()=>{const others=mode==="shared"?uses.filter(q=>q.by&&q.by!==me.id).length:0;
     confirmModal("Delete code?",`“${esc(c.name)}” will be removed from ${uses.length} quotation(s)${others?`, ${others} of them by other coders`:""}. Quotations left with no codes are deleted too.`,"Delete",()=>{
@@ -1096,6 +1109,15 @@ function editCodeModal(id){
 }
 
 /* merge: move every coding of one code onto another, keep a note of it in the target's Source, then delete the old code */
+/* copy a personal code into the shared codebook (the original and its codings stay); merge personal codes into it later */
+function copyToShared(id){
+  const c=codeById(id);if(!c||!requireName())return;
+  const ex=state.codes.find(x=>isSharedBook(x.book)&&(c.code?x.code===c.code:x.name===c.name));
+  if(ex){toast(`The shared codebook already has “${(ex.code?ex.code+" ":"")+ex.name}”`);return;}
+  const note="from "+[bookOf(c),(c.code?c.code+" ":"")+c.name].filter(Boolean).join(" ");
+  put("codes",{...c,id:uid("c"),book:SHARED_BOOK,source:[c.source,note].filter(Boolean).join("；"),by:myBy(),at:Date.now()});
+  toast(`Copied to the shared codebook · merge the original into it to move its codings`);
+}
 function mergeCodeModal(id){
   const src=codeById(id);if(!src)return;
   const others=state.codes.filter(c=>c.id!==id);if(!others.length){toast("There is no other code to merge into");return;}
@@ -1223,7 +1245,7 @@ function overlapCard(){
     <div class="ov-list">${rows}</div>${ov.length>300?`<p class="muted" style="font-size:12px;margin:8px 0 0">Showing the first 300.</p>`:""}</div>`;
 }
 function openOverlap(o){
-  ui.mine=false;lsSet(KEY+"_mine","0");ui.coder="all";ui.codeFilter=null;setView("code");ui.currentDoc=o.doc.id;renderAll();
+  ui.mine=false;lsSet(KEY+"_mine","0");ui.shared=false;lsSet(KEY+"_shared","0");ui.coder="all";ui.codeFilter=null;setView("code");ui.currentDoc=o.doc.id;renderAll();
   const ids=new Set(o.quotes.map(q=>q.id));
   const m=[...$("viewer").querySelectorAll("mark.hl.shared")].find(x=>x.getAttribute("data-q").split(",").some(id=>ids.has(id)));
   if(m){m.scrollIntoView({block:"center"});m.classList.remove("flash");void m.offsetWidth;m.classList.add("flash");}
