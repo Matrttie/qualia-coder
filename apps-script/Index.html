@@ -169,6 +169,8 @@ body.resizing{cursor:col-resize;user-select:none}
 .code-item .edit{opacity:0;border:none;background:transparent;color:var(--ink-soft);padding:2px 4px;border-radius:4px}
 .code-item:hover .edit,.code-item .edit:focus-visible{opacity:1} .code-item .edit:hover{color:var(--accent)}
 .cid{font-family:var(--mono);font-size:11.5px;color:var(--ink-soft);margin-right:6px;font-weight:400}
+.pu{display:inline-flex;align-items:center;gap:3px;border:1px solid transparent;background:none;border-radius:10px;padding:0 5px 0 1px;font-family:var(--mono);font-size:11.5px;color:var(--ink-soft);cursor:pointer;flex:none;line-height:20px}
+.pu:hover{border-color:var(--line)}.pu.on{border-color:var(--accent);color:var(--ink)}
 .btag{font-size:11px;color:var(--ink-soft);border:1px solid var(--line);border-radius:4px;padding:0 6px;line-height:18px;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
 .foot-row{display:flex;gap:8px;position:relative}
 .foot-row .btn{flex:1}
@@ -434,9 +436,10 @@ function codeIdsOf(u){const s=new Set(state.codes.filter(c=>c.by&&c.by===u).map(
 function myCodeIds(){return codeIdsOf(me.id)}
 // whose codes the codebook lists: the Mine lens, else the person picked in the codebook or the viewer's Coder menu
 function scopePerson(){return mineOnly()?me.id:(mode==="shared"&&ui.coder!=="all"?ui.coder:null)}
-function visibleCodes(){if(sharedOnly()){const ids=sharedCodeIds();return state.codes.filter(c=>ids.has(c.id));}const u=scopePerson();if(!u)return state.codes;const ids=codeIdsOf(u);return state.codes.filter(c=>ids.has(c.id))}
+// Mine also lists the shared codebook, so it can be used while coding alone
+function visibleCodes(){if(sharedOnly()){const ids=sharedCodeIds();return state.codes.filter(c=>ids.has(c.id));}const u=scopePerson();if(!u)return state.codes;const ids=codeIdsOf(u);if(mineOnly())sharedCodeIds().forEach(id=>ids.add(id));return state.codes.filter(c=>ids.has(c.id))}
 function visibleQuotes(){if(mineOnly())return state.quotations.filter(q=>q.by===me.id);
-  if(sharedOnly()){const ids=sharedCodeIds();return state.quotations.filter(q=>q.codeIds.some(id=>ids.has(id)));}
+  if(sharedOnly()){const ids=sharedCodeIds();return state.quotations.filter(q=>q.codeIds.some(id=>ids.has(id))&&(ui.coder==="all"||q.by===ui.coder));}
   return ui.coder==="all"?state.quotations:state.quotations.filter(q=>q.by===ui.coder)}
 function quotesOfDoc(id){return visibleQuotes().filter(q=>q.docId===id)}
 function canModifyQ(q){return mode!=="shared"||!q.by||q.by===me.id}
@@ -786,7 +789,7 @@ function handleSelection(){
 function pendingQuote(){return pendingSel&&pendingSel.qid?state.quotations.find(q=>q.id===pendingSel.qid):null}
 function openCodePopup(){
   const pop=$("codePopup");
-  const mine=mineOnly()?myCodeIds():sharedOnly()?sharedCodeIds():null;
+  const mine=mineOnly()?new Set([...myCodeIds(),...sharedCodeIds()]):sharedOnly()?sharedCodeIds():null;
   const applied=()=>(pendingQuote()||{codeIds:[]}).codeIds;
   const pool=mine?state.codes.filter(c=>applied().includes(c.id)||mine.has(c.id)):state.codes;
   pop.innerHTML=`<div class="ph">Apply codes <button class="btn ghost sm" data-popclose style="margin-left:auto;padding:2px 8px">Done</button></div>
@@ -905,7 +908,8 @@ function renderCodes(){
   if(ui.search){const s=ui.search.toLowerCase();codes=codes.filter(c=>codeMatches(c,s));}
   const hidden=state.codes.length-pool.length;
   const sp=scopePerson();const who=sp===me.id?"your":esc(rawName(sp))+"'s";
-  const note=sharedOnly()?`<div class="mine-note">Only the shared codebook is shown${hidden?` (${hidden} personal code${hidden>1?"s":""} hidden)`:""}, with everyone's codings of it. Switch to <b>All</b> to see personal codebooks.</div>`
+  const note=sharedOnly()?`<div class="mine-note">Only the shared codebook is shown${hidden?` (${hidden} personal code${hidden>1?"s":""} hidden)`:""}, with ${ui.coder==="all"?"everyone's codings of it":esc(rawName(ui.coder))+"'s codings of it"}. The initials show how many passages each person coded; click one to see only theirs${ui.coder==="all"?"":", click it again for everyone"}.</div>`
+    :mineOnly()?`<div class="mine-note">Your codes and the shared codebook are shown, with only your codings${hidden?` (${hidden} other code${hidden>1?"s":""} hidden)`:""}. Switch to <b>All</b> to compare.</div>`
     :sp?`<div class="mine-note">Only ${who} codes and codings are shown${hidden?` (${hidden} other code${hidden>1?"s":""} hidden)`:""}. Switch to <b>All</b> to compare.</div>`:"";
   if(!codes.length){el.innerHTML=note+`<div class="hollow" style="padding:22px 8px;font-size:12.5px">${pool.length?"No codes match.":sharedOnly()?"The shared codebook is empty.<br>Use “Add to shared codebook” in a code's dialog, merge codes into a shared one, or import a codebook named “Shared”.":sp?(sp===me.id?"You haven't":esc(rawName(sp))+" hasn't")+" made or applied any codes yet.":"No codes yet.<br>Select text to create one."}</div>`;return;}
   el.innerHTML=note;
@@ -914,6 +918,7 @@ function renderCodes(){
   const first={};codes.forEach(c=>{const g=c.group||"";if(!(g in first)||c.at<first[g])first[g]=c.at;});
   const keys=Object.keys(groups).sort((a,b)=>a===""?1:b===""?-1:first[a]-first[b]);
   const showBook=allBooks().length>1;
+  const usage=sharedOnly()?usageByPerson():null;
   keys.forEach(g=>{
     if(keys.length>1||g)el.insertAdjacentHTML("beforeend",`<div class="grp-label">${g?esc(g):"Ungrouped"}</div>`);
     // codes with an ID (P1, P2 …) in ID order, then the rest by how often they are used
@@ -923,15 +928,20 @@ function renderCodes(){
       const sel=ui.codeFilter===c.id,occ=sel?codeOccurrences(c.id).length:0;
       const cnt=sel&&occ&&ui.codeIdx>=0?`${Math.min(ui.codeIdx,occ-1)+1}/${occ}`:counts[c.id]||0;
       attachCodeCard(row,c);
-      const bk=showBook&&bookOf(c)?`<span class="btag" title="Codebook: ${esc(bookOf(c))}">${esc(bookOf(c))}</span>`:"";
-      row.innerHTML=`<span class="swatch" style="background:${c.color}"></span><span class="nm">${codeLabelHTML(c)}</span>${bk}<span class="cnt">${cnt}</span>${sel?'<button class="clr" title="Stop filtering by this code" aria-label="Clear code filter">✕</button>':""}<button class="edit" title="Edit code" aria-label="Edit code">✎</button>`;
+      const bk=showBook&&!usage&&bookOf(c)?`<span class="btag" title="Codebook: ${esc(bookOf(c))}">${esc(bookOf(c))}</span>`:"";
+      const pu=usage?(usage[c.id]||[]).map(([id,n])=>`<button class="pu${ui.coder===id?" on":""}" data-p="${esc(id)}" title="${esc(rawName(id))}: ${n} passage${n===1?"":"s"}"><span class="ini sm" style="background:${personColor(id)}">${esc(initials(id))}</span>${n}</button>`).join(""):"";
+      row.innerHTML=`<span class="swatch" style="background:${c.color}"></span><span class="nm">${codeLabelHTML(c)}</span>${bk}${pu}<span class="cnt">${cnt}</span>${sel?'<button class="clr" title="Stop filtering by this code" aria-label="Clear code filter">✕</button>':""}<button class="edit" title="Edit code" aria-label="Edit code">✎</button>`;
       row.onclick=()=>jumpToCode(c);
+      row.querySelectorAll(".pu").forEach(b=>b.onclick=e=>{e.stopPropagation();const p=b.getAttribute("data-p");ui.coder=ui.coder===p?"all":p;ui.codeIdx=-1;renderAll();});
       const clr=row.querySelector(".clr");if(clr)clr.onclick=e=>{e.stopPropagation();ui.codeFilter=null;ui.codeIdx=-1;renderCodes();renderViewer();};
       row.querySelector(".edit").onclick=e=>{e.stopPropagation();editCodeModal(c.id);};
       el.appendChild(row);
     });
   });
 }
+// per shared code: [[personId, passages], …], you first (ignores the Coder filter so the split stays visible)
+function usageByPerson(){const m={};state.quotations.forEach(q=>{if(!q.by)return;q.codeIds.forEach(id=>{const o=m[id]=m[id]||{};o[q.by]=(o[q.by]||0)+1;});});
+  const out={};Object.keys(m).forEach(id=>{out[id]=Object.entries(m[id]).sort((a,b)=>a[0]===me.id?-1:b[0]===me.id?1:rawName(a[0]).localeCompare(rawName(b[0])));});return out}
 /* click a code: filter to it and jump to its first passage; click again for the next one (across documents) */
 function codeOccurrences(cid){const order=new Map(state.documents.map((d,i)=>[d.id,i]));
   return visibleQuotes().filter(q=>q.codeIds.includes(cid)&&order.has(q.docId)).sort((a,b)=>order.get(a.docId)-order.get(b.docId)||a.start-b.start||a.end-b.end)}
@@ -961,7 +971,8 @@ function showCodeCard(el,c){
   const meta=[bookOf(c),c.group,c.theme&&"Theme "+c.theme,n+" passage"+(n===1?"":"s")].filter(Boolean).map(esc).join(" · ");
   const card=$("codeCard");
   card.innerHTML=`<div class="cc-name"><span class="swatch" style="background:${c.color}"></span><span>${codeLabelHTML(c)}</span></div><div class="cc-meta">${meta}</div>`
-    +sec("Definition",c.memo)+sec("Include when",c.include)+sec("Exclude / boundary",c.exclude)+sec("Source",c.source);
+    +sec("Definition",c.memo)+sec("Include when",c.include)+sec("Exclude / boundary",c.exclude)+sec("Source",c.source)
+    +(mode==="shared"&&(usageByPerson()[c.id]||[]).length?`<div class="cc-sec"><b>Coded by</b><div>${usageByPerson()[c.id].map(([id,k])=>esc(rawName(id))+" "+k).join(" · ")}</div></div>`:"");
   card.hidden=false;
   const r=el.getBoundingClientRect(),w=card.offsetWidth,h=card.offsetHeight;
   let x=r.left-w-8;if(x<8)x=Math.min(r.right+8,innerWidth-w-8);     // prefer the left side (codebook is on the right)
