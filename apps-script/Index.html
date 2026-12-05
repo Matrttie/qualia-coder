@@ -190,6 +190,9 @@ body.resizing{cursor:col-resize;user-select:none}
 #codePopup .pcode{display:flex;align-items:center;gap:10px;min-height:32px;padding:0 8px;border-radius:var(--r-sm);cursor:pointer;transition:background-color .15s}
 #codePopup .pcode:hover{background:var(--panel-2)}
 #codePopup .pcode.on{background:var(--accent-soft)}
+#codePopup .pedit{margin-left:auto;border:none;background:none;color:var(--ink-soft);cursor:pointer;border-radius:4px;padding:0 6px;line-height:22px;opacity:0}
+#codePopup .pcode:hover .pedit,#codePopup .pcode.kb .pedit{opacity:1}#codePopup .pedit:hover{background:var(--line);color:var(--ink)}
+#codePopup .pcode .pedit+.ck{margin-left:0}
 #codePopup .pcode .ck{margin-left:auto;color:var(--accent);font-weight:600;opacity:0}
 #codePopup .pcode.on .ck{opacity:1}
 #codePopup .pquery{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:var(--r-sm);padding:6px 10px;margin:0 0 8px;transition:border-color .15s}
@@ -795,7 +798,7 @@ function openCodePopup(){
   pop.innerHTML=`<div class="ph">Apply codes <button class="btn ghost sm" data-popclose style="margin-left:auto;padding:2px 8px">Done</button></div>
     <div class="pquote">${esc(pendingSel.text.slice(0,120))}${pendingSel.text.length>120?"…":""}</div>
     <input id="codeQuery" class="pquery" maxlength="120" placeholder="Search or create a code" aria-label="Search or create a code" autocomplete="off">
-    <div class="plist" id="plist"></div><div class="phint">↑↓ to choose · Enter to apply · ⌘Z to undo</div>`;
+    <div class="plist" id="plist"></div><div class="phint">↑↓ to choose · Enter to apply · ⌘E to edit as new · ⌘Z to undo</div>`;
   pop.hidden=false;
   const inp=$("codeQuery"),listEl=$("plist");let kb=-1,rows=[];
   // search: name or group contains the query; names starting with it come first
@@ -813,8 +816,9 @@ function openCodePopup(){
     if(kb>=rows.length)kb=rows.length-1;if((q||nRecent)&&kb<0)kb=0;
     const label=i=>nRecent&&i===0?'<div class="plabel">Recent</div>':nRecent&&i===nRecent?'<div class="plabel">All codes</div>':"";
     listEl.innerHTML=rows.map((r,i)=>label(i)+(r.type==="code"
-      ?`<div class="pcode${on.includes(r.c.id)?" on":""}${i===kb?" kb":""}" data-i="${i}" role="button" tabindex="-1"><span class="swatch" style="background:${r.c.color}"></span><span class="pname">${codeLabelHTML(r.c)}</span><span class="ck">✓</span></div>`
+      ?`<div class="pcode${on.includes(r.c.id)?" on":""}${i===kb?" kb":""}" data-i="${i}" role="button" tabindex="-1"><span class="swatch" style="background:${r.c.color}"></span><span class="pname">${codeLabelHTML(r.c)}</span><button class="pedit" data-e="${i}" title="Edit as a new code (⌘E)" aria-label="Edit as a new code">✎</button><span class="ck">✓</span></div>`
       :`<div class="pcode pnew${i===kb?" kb":""}" data-i="${i}" role="button" tabindex="-1"><span class="pplus">+</span><span class="pname">Create “${esc(r.name)}”</span></div>`)).join("");
+    listEl.querySelectorAll(".pedit").forEach(b=>b.onclick=e=>{e.stopPropagation();const r=rows[+b.getAttribute("data-e")];if(r)editAsNewFromPopup(r.c);});
     listEl.querySelectorAll(".pcode").forEach(el=>{el.onclick=()=>pick(+el.getAttribute("data-i"),false);const r=rows[+el.getAttribute("data-i")];if(r&&r.type==="code")attachCodeCard(el,r.c);});
     const k=listEl.querySelector(".kb");if(k)k.scrollIntoView({block:"nearest"});
   }
@@ -834,8 +838,19 @@ function openCodePopup(){
   inp.addEventListener("keydown",e=>{if(imeBusy(e))return;
     if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(!rows.length)return;kb=e.key==="ArrowDown"?(kb+1)%rows.length:(kb<=0?rows.length-1:kb-1);draw();}
     else if(e.key==="Enter"){e.preventDefault();if(kb>=0)pick(kb,true);}
+    else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="e"){e.preventDefault();const r=rows[kb];if(r&&r.type==="code")editAsNewFromPopup(r.c);}
     else if(e.key==="Escape")closeCodePopup();});
   setTimeout(()=>inp.focus({preventScroll:true}),0);
+}
+/* edit an existing code as a new one for this selection: the original stays untouched and is not applied here */
+function editAsNewFromPopup(src){
+  if(!pendingSel||!requireName())return;const sel={...pendingSel};
+  closeCodePopup();
+  editCodeModal(null,{from:src,onCreate:c=>{
+    pendingSel=sel;toggleCodeOnPending(c.id,true);
+    const q=pendingQuote();if(q&&q.codeIds.includes(src.id))put("quotations",{...q,codeIds:q.codeIds.filter(x=>x!==src.id)});
+    if(lastUndo)lastUndo.newCode=c.id;pendingSel=null;
+    toast(`Coded as “${c.name}” · “${src.name}” is unchanged`,{label:"Undo",fn:undoLast});}});
 }
 function closeCodePopup(){hideCodeCard();$("codePopup").hidden=true;pendingSel=null;const s=window.getSelection();if(s)s.removeAllRanges();}
 document.addEventListener("mousedown",e=>{const pop=$("codePopup");if(!pop.hidden&&!pop.contains(e.target)&&!viewerEl.contains(e.target))closeCodePopup();});
@@ -1093,12 +1108,14 @@ cbMenu.querySelectorAll("button").forEach(b=>b.onclick=()=>{cbMenu.hidden=true;
 $("cbInput").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
   r.onload=()=>{let rows=[];try{rows=parseCodebook(String(r.result));}catch(err){rows=[];}importCodebookModal(rows,f.name);};
   r.readAsText(f);e.target.value="";};
-function editCodeModal(id){
-  const c=id?codeById(id):{name:"",color:PALETTE.find(p=>!state.codes.map(x=>x.color).includes(p))||PALETTE[0],group:"",memo:"",code:"",include:"",exclude:"",theme:"",source:"",book:sharedOnly()?SHARED_BOOK:""};
+function editCodeModal(id,opts={}){
+  const fresh=PALETTE.find(p=>!state.codes.map(x=>x.color).includes(p))||PALETTE[0],from=opts.from;
+  const c=id?codeById(id):from?{name:from.name,color:fresh,group:from.group||"",memo:from.memo||"",code:"",include:from.include||"",exclude:from.exclude||"",theme:from.theme||"",source:from.source||"",book:sharedOnly()?SHARED_BOOK:""}
+    :{name:"",color:fresh,group:"",memo:"",code:"",include:"",exclude:"",theme:"",source:"",book:sharedOnly()?SHARED_BOOK:""};
   const isNew=!id;const uses=id?state.quotations.filter(q=>q.codeIds.includes(id)):[];
   const groups=[...new Set(state.codes.map(x=>x.group).filter(Boolean))];
-  openModal(`<h2>${isNew?"New code":"Edit code"}</h2><p class="sub">${isNew?"Create a label to apply to text.":uses.length+" quotation(s) use this code."}${mode==="shared"?" The codebook is shared by everyone on this project.":""}</p>
-    <div class="frow"><div class="field"><label for="c_code">Code ID</label><input type="text" id="c_code" maxlength="20" value="${esc(c.code||"")}" placeholder="e.g. P1"></div>
+  openModal(`<h2>${from?`New code from “${esc(from.name)}”`:isNew?"New code":"Edit code"}</h2><p class="sub">${from?"Saving creates a new code and applies it to the selected text. The original code stays as it is and is not applied here.":isNew?"Create a label to apply to text.":uses.length+" quotation(s) use this code."}${mode==="shared"?" The codebook is shared by everyone on this project.":""}</p>
+    <div class="frow"><div class="field"><label for="c_code">Code ID</label><input type="text" id="c_code" maxlength="20" value="${esc(c.code||"")}" placeholder="${from&&from.code?"was "+esc(from.code):"e.g. P1"}"></div>
       <div class="field"><label for="c_name">Name</label><input type="text" id="c_name" maxlength="120" value="${esc(c.name)}" placeholder="Code name"></div></div>
     <div class="field"><label>Colour</label><div class="palette" id="c_pal">${PALETTE.map(p=>`<button class="p${p===c.color?" on":""}" data-c="${p}" style="background:${p}" aria-label="Colour ${p}"></button>`).join("")}</div></div>
     <div class="frow even"><div class="field"><label for="c_group">Group</label><input type="text" id="c_group" maxlength="80" value="${esc(c.group||"")}" placeholder="e.g. P｜接案路徑" list="grouplist"><datalist id="grouplist">${groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist></div>
@@ -1114,7 +1131,8 @@ function editCodeModal(id){
   $("c_save").onclick=()=>{const name=$("c_name").value.trim();if(!name){toast("Give the code a name");return;}
     const f={name,color:chosen,group:$("c_group").value.trim(),memo:$("c_memo").value,code:$("c_code").value.trim(),include:$("c_inc").value,exclude:$("c_exc").value,
       theme:$("c_theme").value.trim(),source:$("c_src").value.trim(),book:$("c_book").value.trim()};
-    if(isNew)put("codes",{id:uid("c"),...f,by:myBy(),at:Date.now()});else put("codes",{...c,...f});closeModal();toast(isNew?"Code created":"Code saved");};
+    if(isNew){const nc={id:uid("c"),...f,by:myBy(),at:Date.now()};put("codes",nc);closeModal();if(opts.onCreate)opts.onCreate(nc);else toast("Code created");return;}
+    put("codes",{...c,...f});closeModal();toast("Code saved");};
   const mB=$("c_merge");if(mB)mB.onclick=()=>mergeCodeModal(id);
   const sB=$("c_share");if(sB){const ab=$("c_merge");ab.style.marginRight="";}else if(mB)mB.style.marginRight="auto";
   if(sB)sB.onclick=()=>{closeModal();copyToShared(id);};
