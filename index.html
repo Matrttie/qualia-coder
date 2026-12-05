@@ -177,6 +177,7 @@ body.resizing{cursor:col-resize;user-select:none}
 .frow.even{grid-template-columns:1fr 1fr}
 .field textarea.sm{min-height:56px}
 .imp-sum{background:var(--panel-2);border-radius:var(--r-sm);padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.6}
+.imp-warn{background:#fdf3e1;color:#7a4b00;border-radius:var(--r-sm);padding:8px 12px;margin:-4px 0 12px;font-size:12.5px;line-height:1.5}
 .imp-sum b{font-weight:600}
 .grp-label{font-size:12px;color:var(--ink-soft);font-weight:500;padding:16px 12px 4px}
 
@@ -364,7 +365,7 @@ table.matrix tr.total td{font-weight:500;background:none;border-top:1px solid va
           <div id="codeList"></div>
         </div>
         <div class="col-foot foot-row"><button class="btn sm" id="addCodeBtn">+ New code</button><button class="btn sm" id="cbIO" title="Import or export the codebook">Import / Export</button>
-          <div class="dropdown up" id="cbMenu" hidden><button data-cb="import">Import codebook…<span class="k">.md .csv</span></button><button data-cb="export">Export codebook…<span class="k">.md .csv</span></button></div></div>
+          <div class="dropdown up" id="cbMenu" hidden><button data-cb="import">Import codebook…<span class="k">.md .csv</span></button><button data-cb="export">Export codebook…<span class="k">.md .csv</span></button><button data-cb="move">Move codebook…</button></div></div>
       </aside>
     </div>
   </section>
@@ -1028,11 +1029,15 @@ function importCodebookModal(rows,filename){
     <div class="imp-sum">Found <b>${rows.length}</b> codes in <b>${groups.length||1}</b> group${groups.length===1?"":"s"}.<br><span id="i_plan"></span></div>
     <div class="field"><label for="i_book">Codebook name</label><input type="text" id="i_book" maxlength="60" list="ibooks" value="${esc(fileBooks.length?"":me.name||"")}" placeholder="${fileBooks.length?"Use the Codebook column in the file":"e.g. Battie"}">
       <datalist id="ibooks">${allBooks().map(b=>`<option value="${esc(b)}">`).join("")}</datalist></div>
+    <p class="imp-warn" id="i_warn" hidden></p>
     <p class="muted" style="font-size:12.5px;margin:0">Codes whose ID (or name, if there is no ID) already exists in the same codebook are updated; their colour and codings stay. Everything else is added.</p>
     <div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="i_go">Import</button></div>`);
   const plan=()=>{const inp=$("i_book").value.trim();let add=0,upd=0;
     rows.forEach(r=>{const bk=inp||r.book||me.name||"";if(findCbMatch(r,bk))upd++;else add++;});
-    $("i_plan").textContent=`${add} new${upd?`, ${upd} updated`:""}.`;return{add,upd};};
+    $("i_plan").textContent=`${add} new${upd?`, ${upd} updated`:""}.`;
+    const w=$("i_warn"),fb=fileBooks.join("”, “");w.hidden=!(inp&&fileBooks.length&&!fileBooks.includes(inp));
+    if(!w.hidden)w.innerHTML=`Will import into “${esc(inp)}”, not “${esc(fb)}” from the file’s Codebook column. Clear this field to use the file’s value.`;
+    return{add,upd};};
   plan();$("i_book").addEventListener("input",plan);
   $("i_go").onclick=()=>{if(!requireName())return;const inp=$("i_book").value.trim();const now=Date.now();
     const gcol={};let gi=0;const used=new Set(state.codes.map(c=>c.color));
@@ -1075,7 +1080,7 @@ const cbMenu=$("cbMenu");
 $("cbIO").onclick=e=>{e.stopPropagation();cbMenu.hidden=!cbMenu.hidden;};
 document.addEventListener("click",e=>{if(!cbMenu.contains(e.target)&&e.target!==$("cbIO"))cbMenu.hidden=true;});
 cbMenu.querySelectorAll("button").forEach(b=>b.onclick=()=>{cbMenu.hidden=true;
-  if(b.getAttribute("data-cb")==="import"){if(requireName())$("cbInput").click();}else exportCodebookModal();});
+  const a=b.getAttribute("data-cb");if(a==="import"){if(requireName())$("cbInput").click();}else if(a==="move")moveCodebookModal();else exportCodebookModal();});
 $("cbInput").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
   r.onload=()=>{let rows=[];try{rows=parseCodebook(String(r.result));}catch(err){rows=[];}importCodebookModal(rows,f.name);};
   r.readAsText(f);e.target.value="";};
@@ -1119,6 +1124,40 @@ function copyToShared(id){
   const note="from "+[bookOf(c),(c.code?c.code+" ":"")+c.name].filter(Boolean).join(" ");
   put("codes",{...c,id:uid("c"),book:SHARED_BOOK,source:[c.source,note].filter(Boolean).join("；"),by:myBy(),at:Date.now()});
   toast(`Copied to the shared codebook · merge the original into it to move its codings`);
+}
+function sameBook(a,b){return a===b||(isSharedBook(a)&&isSharedBook(b))}
+function moveCodebookModal(){
+  if(!requireName())return;
+  const books=allBooks();if(!books.length){toast("There are no codebooks to move");return;}
+  const cnt=b=>state.codes.filter(c=>bookOf(c)===b).length;
+  const def=books.find(b=>!isSharedBook(b)&&b===me.name)||books.find(b=>!isSharedBook(b))||books[0];
+  openModal(`<h2>Move codebook</h2><p class="sub">Moves every code in one codebook to another, keeping each code’s ID, colour and codings.</p>
+    <div class="frow even"><div class="field"><label for="mv_from">From</label><select id="mv_from">${books.map(b=>`<option value="${esc(b)}"${b===def?" selected":""}>${esc(b)} (${cnt(b)})</option>`).join("")}</select></div>
+      <div class="field"><label for="mv_to">To</label><input type="text" id="mv_to" maxlength="60" list="mvbooks" value="${esc(SHARED_BOOK)}">
+      <datalist id="mvbooks">${[...new Set([SHARED_BOOK,...books])].map(b=>`<option value="${esc(b)}">`).join("")}</datalist></div></div>
+    <div class="field"><label for="mv_dup">If the target already has the same code ID</label><select id="mv_dup"><option value="merge">Merge into the existing code (move its codings)</option><option value="skip">Skip it (leave it where it is)</option></select></div>
+    <div class="imp-sum" id="mv_sum"></div>
+    <div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv_go">Move</button></div>`);
+  const plan=()=>{const from=$("mv_from").value,to=$("mv_to").value.trim();
+    const src=state.codes.filter(c=>bookOf(c)===from);
+    const tgt=state.codes.filter(c=>to&&sameBook(bookOf(c),to)&&bookOf(c)!==from);
+    const match=c=>tgt.find(t=>c.code?t.code===c.code:!t.code&&t.name===c.name);
+    const pairs=src.map(c=>({c,t:match(c)}));return{from,to,pairs};};
+  const sum=()=>{const{from,to,pairs}=plan();const dup=pairs.filter(p=>p.t).length,go=$("mv_go");
+    if(!to||sameBook(from,to)){$("mv_sum").textContent=to?"Pick a different target codebook.":"Type the target codebook name.";go.disabled=true;return;}
+    go.disabled=false;const skip=$("mv_dup").value==="skip";
+    const mv=pairs.length-dup,uses=pairs.reduce((n,p)=>n+state.quotations.filter(q=>q.codeIds.includes(p.c.id)).length,0);
+    $("mv_sum").innerHTML=`<b>${mv}</b> code${mv===1?"":"s"} will move from “${esc(from)}” to “${esc(to)}”${dup?`; <b>${dup}</b> already exist${dup===1?"s":""} there and will be ${skip?"skipped":"merged"}`:""}.<br>${uses} coded passage${uses===1?"":"s"} keep${uses===1?"s":""} ${uses===1?"its":"their"} codings.`;};
+  sum();$("mv_from").onchange=sum;$("mv_to").addEventListener("input",sum);$("mv_dup").onchange=sum;
+  $("mv_go").onclick=()=>{const{from,to,pairs}=plan();if(!to||sameBook(from,to))return;const skip=$("mv_dup").value==="skip";
+    const existing=state.codes.find(c=>sameBook(bookOf(c),to)&&bookOf(c)!==from);const book=existing?bookOf(existing):to;
+    let moved=0,merged=0,skipped=0;
+    pairs.forEach(({c,t})=>{
+      if(!t){put("codes",{...c,book});moved++;return;}
+      if(skip){skipped++;return;}
+      state.quotations.filter(q=>q.codeIds.includes(c.id)).forEach(q=>{const ids=q.codeIds.filter(x=>x!==c.id);if(!ids.includes(t.id))ids.push(t.id);put("quotations",{...q,codeIds:ids});});
+      del("codes",c.id);if(ui.codeFilter===c.id)ui.codeFilter=t.id;merged++;});
+    closeModal();toast(`Moved ${moved} code${moved===1?"":"s"} to “${book}”${merged?` · merged ${merged}`:""}${skipped?` · skipped ${skipped}`:""}`);};
 }
 function mergeCodeModal(id){
   const src=codeById(id);if(!src)return;
