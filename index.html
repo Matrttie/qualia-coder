@@ -185,8 +185,9 @@ body.resizing{cursor:col-resize;user-select:none}
 .imp-sum b{font-weight:600}
 .grp-label{font-size:12px;color:var(--ink-soft);font-weight:500;padding:16px 12px 4px}
 
-#codePopup{position:fixed;z-index:50;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);width:272px;padding:12px}
-#codePopup .ph{white-space:nowrap;font-size:12px;color:var(--ink);font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+#codePopup{position:fixed;z-index:50;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);width:300px;padding:12px}
+#codePopup .ph{white-space:nowrap;font-size:12px;color:var(--ink);font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:6px;min-width:0}
+#codePopup .ph [data-popclose]{flex:none}
 #codePopup .pquote{font-size:12px;line-height:1.5;color:var(--ink-soft);margin:0 0 8px;max-height:40px;overflow:hidden;border-left:2px solid var(--line-strong);padding-left:8px}
 #codePopup .plist{max-height:192px;overflow:auto;margin:0 -4px}
 #codePopup .pcode{display:flex;align-items:center;gap:10px;min-height:32px;padding:0 8px;border-radius:var(--r-sm);cursor:pointer;transition:background-color .15s}
@@ -835,7 +836,7 @@ function openCodePopup(){
   // Shared / Mine / All filter (remembered); codes already on this passage always stay so they can be removed
   let pf=popFilter(),pool=[];
   const setPool=()=>{const inB=c=>pf==="all"||(pf==="shared"?isSharedBook(c.book):isMyBookCode(c));pool=state.codes.filter(c=>inB(c)||applied().includes(c.id));};setPool();
-  pop.innerHTML=`<div class="ph">Apply codes <span class="pfilt" role="tablist">${[["shared","Shared"],["mine","Mine"],["all","All"]].map(([k,l])=>`<button data-pf="${k}" role="tab" aria-selected="${k===pf}" class="${k===pf?"on":""}">${l}</button>`).join("")}</span><button class="btn ghost sm" data-popclose style="padding:2px 8px">Done</button></div>
+  pop.innerHTML=`<div class="ph">Apply codes <span class="pfilt" role="tablist">${[["shared","Shared"],["mine","Mine"],["all","All"]].map(([k,l])=>`<button data-pf="${k}" role="tab" aria-selected="${k===pf}" class="${k===pf?"on":""}">${l}</button>`).join("")}</span><button class="btn ghost sm" data-popclose style="padding:2px 6px">Done</button></div>
     <div class="pquote">${esc(pendingSel.text.slice(0,120))}${pendingSel.text.length>120?"…":""}</div>
     <input id="codeQuery" class="pquery" maxlength="120" placeholder="Search or create a code" aria-label="Search or create a code" autocomplete="off">
     <div class="plist" id="plist"></div><div class="phint">Tab to switch Shared / Mine / All · ↑↓ to choose · Enter to apply · ⌘E to edit as new · ⌘Z to undo</div>`;
