@@ -186,7 +186,7 @@ body.resizing{cursor:col-resize;user-select:none}
 .grp-label{font-size:12px;color:var(--ink-soft);font-weight:500;padding:16px 12px 4px}
 
 #codePopup{position:fixed;z-index:50;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);width:272px;padding:12px}
-#codePopup .ph{font-size:12px;color:var(--ink);font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+#codePopup .ph{white-space:nowrap;font-size:12px;color:var(--ink);font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:8px}
 #codePopup .pquote{font-size:12px;line-height:1.5;color:var(--ink-soft);margin:0 0 8px;max-height:40px;overflow:hidden;border-left:2px solid var(--line-strong);padding-left:8px}
 #codePopup .plist{max-height:192px;overflow:auto;margin:0 -4px}
 #codePopup .pcode{display:flex;align-items:center;gap:10px;min-height:32px;padding:0 8px;border-radius:var(--r-sm);cursor:pointer;transition:background-color .15s}
@@ -204,6 +204,10 @@ body.resizing{cursor:col-resize;user-select:none}
 #codePopup .pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 #codePopup .pnew{color:var(--accent)}
 #codePopup .pplus{width:12px;text-align:center;font-weight:600;flex:none}
+#codePopup .pfilt{display:inline-flex;margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}
+#codePopup .pfilt button{border:0;background:none;font:inherit;font-size:11.5px;font-weight:500;color:var(--ink-soft);padding:2px 9px;border-radius:999px;cursor:pointer}
+#codePopup .pfilt button:hover{color:var(--ink)}
+#codePopup .pfilt button.on{background:var(--accent);color:#fff}
 #codePopup .phint{font-size:11px;color:var(--ink-soft);margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 
 .overlay{position:fixed;inset:0;background:rgba(15,17,20,.4);z-index:60;display:grid;place-items:center;padding:20px}
@@ -438,6 +442,12 @@ function isSharedBook(b){return /^(shared|shared codebook|team|共同碼本|共�
 function sharedOnly(){return mode==="shared"&&ui.shared&&!ui.mine}
 /* the name the team's shared codebook already uses (e.g. 共同碼本), else "Shared" */
 function sharedBookName(){const c=state.codes.find(c=>isSharedBook(c.book));return c?c.book:SHARED_BOOK}
+/* a code in my own codebook: named after me, or made by me and not shared */
+function isMyBookCode(c){return !isSharedBook(c.book)&&(c.book?c.book===me.name:c.by===me.id)}
+/* coding popup filter: shared | mine | all; defaults to Shared once the team has one */
+function popFilter(){const v=lsGet(KEY+"_popf");return v==="shared"||v==="mine"||v==="all"?v:(state.codes.some(c=>isSharedBook(c.book))?"shared":"all")}
+/* codebook for a code created from the popup: follows the filter, else the codebook lens */
+function popBook(pf){return pf==="shared"?sharedBookName():pf==="mine"?"":sharedOnly()?SHARED_BOOK:""}
 function sharedCodeIds(){return new Set(state.codes.filter(c=>isSharedBook(c.book)).map(c=>c.id))}
 function setMineOnly(on){ui.mine=!!on;lsSet(KEY+"_mine",ui.mine?"1":"0");renderAll();}
 // codes a person created or applied
@@ -821,19 +831,20 @@ function handleSelection(){
 function pendingQuote(){return pendingSel&&pendingSel.qid?state.quotations.find(q=>q.id===pendingSel.qid):null}
 function openCodePopup(){
   const pop=$("codePopup");
-  // the popup offers only the shared codebook (plus codes already on this passage, so they can be removed);
-  // a project without a shared codebook yet falls back to every code
-  const shared=sharedCodeIds();
   const applied=()=>(pendingQuote()||{codeIds:[]}).codeIds;
-  const pool=shared.size?state.codes.filter(c=>applied().includes(c.id)||shared.has(c.id)):state.codes;
-  pop.innerHTML=`<div class="ph">Apply codes <button class="btn ghost sm" data-popclose style="margin-left:auto;padding:2px 8px">Done</button></div>
+  // Shared / Mine / All filter (remembered); codes already on this passage always stay so they can be removed
+  let pf=popFilter(),pool=[];
+  const setPool=()=>{const inB=c=>pf==="all"||(pf==="shared"?isSharedBook(c.book):isMyBookCode(c));pool=state.codes.filter(c=>inB(c)||applied().includes(c.id));};setPool();
+  pop.innerHTML=`<div class="ph">Apply codes <span class="pfilt" role="tablist">${[["shared","Shared"],["mine","Mine"],["all","All"]].map(([k,l])=>`<button data-pf="${k}" role="tab" aria-selected="${k===pf}" class="${k===pf?"on":""}">${l}</button>`).join("")}</span><button class="btn ghost sm" data-popclose style="padding:2px 8px">Done</button></div>
     <div class="pquote">${esc(pendingSel.text.slice(0,120))}${pendingSel.text.length>120?"…":""}</div>
     <input id="codeQuery" class="pquery" maxlength="120" placeholder="Search or create a code" aria-label="Search or create a code" autocomplete="off">
-    <div class="plist" id="plist"></div><div class="phint">↑↓ to choose · Enter to apply · ⌘E to edit as new · ⌘Z to undo</div>`;
+    <div class="plist" id="plist"></div><div class="phint">Tab to switch Shared / Mine / All · ↑↓ to choose · Enter to apply · ⌘E to edit as new · ⌘Z to undo</div>`;
   pop.hidden=false;
   const inp=$("codeQuery"),listEl=$("plist");let kb=-1,rows=[];
   // search: name or group contains the query; names starting with it come first
-  const rec=recentCodes().filter(id=>pool.some(c=>c.id===id)).slice(0,5);let nRecent=0;
+  let rec=[];const setRec=()=>{rec=recentCodes().filter(id=>pool.some(c=>c.id===id)).slice(0,5);};setRec();let nRecent=0;
+  function setPf(k){pf=k;lsSet(KEY+"_popf",k);setPool();setRec();pop.querySelectorAll("[data-pf]").forEach(b=>{const on=b.getAttribute("data-pf")===k;b.classList.toggle("on",on);b.setAttribute("aria-selected",on);});kb=inp.value.trim()||rec.length?0:-1;draw();}
+  pop.querySelectorAll("[data-pf]").forEach(b=>b.onclick=()=>{setPf(b.getAttribute("data-pf"));inp.focus({preventScroll:true});});
   function matches(q){nRecent=0;
     if(!q){if(!rec.length)return pool;nRecent=rec.length;return [...rec.map(id=>pool.find(c=>c.id===id)),...pool.filter(c=>!rec.includes(c.id))];}
     const s=q.toLowerCase();
@@ -843,7 +854,7 @@ function openCodePopup(){
     const q=inp.value.trim(),list=matches(q),on=applied();
     const exact=q&&pool.some(c=>c.name.toLowerCase()===q.toLowerCase()||(c.code||"").toLowerCase()===q.toLowerCase());
     rows=list.map(c=>({type:"code",c}));if(q&&!exact)rows.push({type:"new",name:q});
-    if(!rows.length){listEl.innerHTML=`<div class="muted" style="padding:8px;font-size:12.5px">${pool.length?"":"No codes yet. Type a name to create one."}</div>`;kb=-1;return;}
+    if(!rows.length){listEl.innerHTML=`<div class="muted" style="padding:8px;font-size:12.5px">${pool.length?"":pf==="all"?"No codes yet. Type a name to create one.":`No codes in ${pf==="shared"?"the shared codebook":"your codebook"} yet. Type a name to create one, or press Tab.`}</div>`;kb=-1;return;}
     if(kb>=rows.length)kb=rows.length-1;if((q||nRecent)&&kb<0)kb=0;
     const label=i=>nRecent&&i===0?'<div class="plabel">Recent</div>':nRecent&&i===nRecent?'<div class="plabel">All codes</div>':"";
     listEl.innerHTML=rows.map((r,i)=>label(i)+(r.type==="code"
@@ -857,7 +868,7 @@ function openCodePopup(){
   // Enter applies the highlighted code, or creates the new one, and closes the popup
   function pick(i,viaKey){const r=rows[i];if(!r)return;
     const undo={label:"Undo",fn:undoLast};
-    if(r.type==="new"){const c=createCode(r.name,null,null,null,sharedBookName());toggleCodeOnPending(c.id,true);if(lastUndo)lastUndo.newCode=c.id;closeCodePopup();toast("Coded as “"+r.name+"”",undo);return;}
+    if(r.type==="new"){const c=createCode(r.name,null,null,null,popBook(pf));toggleCodeOnPending(c.id,true);if(lastUndo)lastUndo.newCode=c.id;closeCodePopup();toast("Coded as “"+r.name+"”",undo);return;}
     if(viaKey){toggleCodeOnPending(r.c.id,true);closeCodePopup();toast("Coded as “"+r.c.name+"”",undo);return;}
     toggleCodeOnPending(r.c.id);draw();}
   draw();
@@ -869,6 +880,7 @@ function openCodePopup(){
   inp.addEventListener("keydown",e=>{if(imeBusy(e))return;
     if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(!rows.length)return;kb=e.key==="ArrowDown"?(kb+1)%rows.length:(kb<=0?rows.length-1:kb-1);draw();}
     else if(e.key==="Enter"){e.preventDefault();if(kb>=0)pick(kb,true);}
+    else if(e.key==="Tab"){e.preventDefault();const o=["shared","mine","all"];setPf(o[(o.indexOf(pf)+(e.shiftKey?2:1))%3]);}
     else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="e"){e.preventDefault();const r=rows[kb];if(r&&r.type==="code")editAsNewFromPopup(r.c);}
     else if(e.key==="Escape")closeCodePopup();});
   setTimeout(()=>inp.focus({preventScroll:true}),0);
@@ -1141,7 +1153,7 @@ $("cbInput").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new Fil
   r.readAsText(f);e.target.value="";};
 function editCodeModal(id,opts={}){
   const fresh=PALETTE.find(p=>!state.codes.map(x=>x.color).includes(p))||PALETTE[0],from=opts.from;
-  const c=id?codeById(id):from?{name:from.name,color:fresh,group:from.group||"",memo:from.memo||"",code:"",include:from.include||"",exclude:from.exclude||"",theme:from.theme||"",source:from.source||"",book:sharedBookName()}
+  const c=id?codeById(id):from?{name:from.name,color:fresh,group:from.group||"",memo:from.memo||"",code:"",include:from.include||"",exclude:from.exclude||"",theme:from.theme||"",source:from.source||"",book:popBook(popFilter())}
     :{name:"",color:fresh,group:"",memo:"",code:"",include:"",exclude:"",theme:"",source:"",book:sharedOnly()?SHARED_BOOK:""};
   const isNew=!id;const uses=id?state.quotations.filter(q=>q.codeIds.includes(id)):[];
   const groups=[...new Set(state.codes.map(x=>x.group).filter(Boolean))];
