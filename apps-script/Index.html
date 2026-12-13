@@ -114,6 +114,8 @@ body.resizing{cursor:col-resize;user-select:none}
 .doc-item{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;border-radius:var(--r-sm);cursor:pointer;margin-bottom:2px;transition:background-color .15s}
 .doc-item:hover{background:var(--panel-2)}
 .doc-item.active{background:var(--accent-soft)}
+.doc-item.dragging{opacity:.45}
+.doc-item.drop-before{box-shadow:inset 0 2px 0 var(--accent)}.doc-item.drop-after{box-shadow:inset 0 -2px 0 var(--accent)}
 .doc-item .nm{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-item .qn{font-family:var(--mono);font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums}
 .doc-item.active .qn{color:var(--accent)}
@@ -610,6 +612,9 @@ function rebuild(){
     const p=prev.get(id);if(!content&&p&&p.content)content=p.content;
     return{id,name:d.name||"Untitled document",content,by:d.by||null,at:d.at||0,example:!!d.example};
   }).sort((a,b)=>a.at-b.at);
+  // the team's document order (dragged in the list); documents not in it keep their added order, at the end
+  const ord=v.meta.docorder&&Array.isArray(v.meta.docorder.ids)?v.meta.docorder.ids:null;
+  if(ord){const pos=new Map(ord.map((id,i)=>[id,i])),k=d=>pos.has(d.id)?pos.get(d.id):ord.length;state.documents.sort((a,b)=>k(a)-k(b)||a.at-b.at);}
   state.codes=Object.entries(v.codes).map(([id,c])=>({id,name:c.name||"Untitled code",color:c.color||PALETTE[0],group:c.group||"",memo:c.memo||"",
     code:c.code||"",include:c.include||"",exclude:c.exclude||"",theme:c.theme||"",source:c.source||"",book:c.book||"",by:c.by||null,at:c.at||0})).sort((a,b)=>a.at-b.at);
   state.quotations=Object.entries(v.quotations).filter(([,q])=>q&&q.docId).map(([id,q])=>({id,docId:q.docId,start:q.start|0,end:q.end|0,text:q.text||"",codeIds:Array.isArray(q.codeIds)?q.codeIds.slice():[],comment:q.comment||"",by:q.by||null,at:q.at||0}));
@@ -691,10 +696,30 @@ function renderDocs(){
     const row=document.createElement("div");row.className="doc-item"+(d.id===ui.currentDoc?" active":"")+(done?" done":"");
     row.innerHTML=`<button class="dn" title="${done?"Mark as not done":"Mark as done"}" aria-label="${done?"Mark as not done":"Mark as done"}" aria-pressed="${done}">✓</button><span class="nm" title="${esc(d.name)}">${esc(d.name)}</span><span class="qn">${quotesOfDoc(d.id).length}</span>${canDeleteDoc(d)?'<button class="x" title="Delete document" aria-label="Delete document">✕</button>':""}`;
     row.onclick=()=>{ui.currentDoc=d.id;renderDocs();renderViewer();restoreScroll(d.id);saveView();};
+    attachDocDrag(row,d.id);
     row.querySelector(".dn").onclick=e=>{e.stopPropagation();toggleDone(d.id);};
     const x=row.querySelector(".x");if(x)x.onclick=e=>{e.stopPropagation();deleteDoc(d.id);};
     el.appendChild(row);
   });
+}
+/* drag a document to change the order (shared with the team; saved in meta/docorder) */
+let dragDoc=null;
+function attachDocDrag(row,id){
+  row.draggable=true;
+  const clear=()=>row.classList.remove("drop-before","drop-after");
+  const after=e=>{const r=row.getBoundingClientRect();return e.clientY>r.top+r.height/2;};
+  row.addEventListener("dragstart",e=>{dragDoc=id;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",id);}catch(_){}row.classList.add("dragging");});
+  row.addEventListener("dragend",()=>{dragDoc=null;document.querySelectorAll(".doc-item").forEach(x=>x.classList.remove("dragging","drop-before","drop-after"));});
+  row.addEventListener("dragover",e=>{if(!dragDoc||dragDoc===id)return;e.preventDefault();e.dataTransfer.dropEffect="move";const a=after(e);row.classList.toggle("drop-after",a);row.classList.toggle("drop-before",!a);});
+  row.addEventListener("dragleave",clear);
+  row.addEventListener("drop",e=>{if(!dragDoc||dragDoc===id)return;e.preventDefault();clear();
+    const ids=state.documents.map(d=>d.id).filter(x=>x!==dragDoc);let i=ids.indexOf(id);if(after(e))i++;ids.splice(i,0,dragDoc);setDocOrder(ids);});
+}
+function setDocOrder(ids){
+  const m=new Map(state.documents.map(d=>[d.id,d]));const before=state.documents.map(d=>d.id).join();
+  state.documents=ids.map(x=>m.get(x)).filter(Boolean);if(state.documents.map(d=>d.id).join()===before)return;
+  if(mode==="shared")queueWrite("meta/docorder",{ids,by:myBy(),at:Date.now()});else saveLocal();
+  renderDocs();
 }
 function deleteDoc(id){
   const d=docById(id);const all=state.quotations.filter(q=>q.docId===id);
